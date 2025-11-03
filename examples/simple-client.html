@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OAuth 2.0 Test Client</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+            text-align: center;
+        }
+        .section {
+            margin: 20px 0;
+            padding: 15px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+        }
+        button {
+            background-color: #007bff;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 4px;
+            cursor: pointer;
+            margin: 5px;
+        }
+        button:hover {
+            background-color: #0056b3;
+        }
+        button:disabled {
+            background-color: #6c757d;
+            cursor: not-allowed;
+        }
+        .success {
+            background-color: #d4edda;
+            border-color: #c3e6cb;
+            color: #155724;
+        }
+        .error {
+            background-color: #f8d7da;
+            border-color: #f5c6cb;
+            color: #721c24;
+        }
+        pre {
+            background-color: #f8f9fa;
+            padding: 10px;
+            border-radius: 4px;
+            overflow-x: auto;
+        }
+        .token-display {
+            word-break: break-all;
+            font-family: monospace;
+            font-size: 12px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🔐 OAuth 2.0 Test Client</h1>
+        <p>This is a simple HTML client to test the OAuth 2.0 mock server.</p>
+
+        <div class="section">
+            <h3>Step 1: Start OAuth Flow</h3>
+            <p>Click the button below to start the OAuth authorization flow:</p>
+            <button onclick="startOAuthFlow()">Start OAuth Flow</button>
+            <div id="auth-status"></div>
+        </div>
+
+        <div class="section">
+            <h3>Step 2: Exchange Code for Token</h3>
+            <p>After authorization, exchange the code for an access token:</p>
+            <button onclick="exchangeCodeForToken()" id="exchange-btn" disabled>Exchange Code for Token</button>
+            <div id="token-status"></div>
+        </div>
+
+        <div class="section">
+            <h3>Step 3: Access Protected Resource</h3>
+            <p>Use the access token to get user information:</p>
+            <button onclick="getUserInfo()" id="userinfo-btn" disabled>Get User Info</button>
+            <div id="userinfo-status"></div>
+        </div>
+
+        <div class="section">
+            <h3>Step 4: Token Operations</h3>
+            <button onclick="introspectToken()" id="introspect-btn" disabled>Introspect Token</button>
+            <button onclick="refreshToken()" id="refresh-btn" disabled>Refresh Token</button>
+            <button onclick="revokeToken()" id="revoke-btn" disabled>Revoke Token</button>
+            <div id="token-ops-status"></div>
+        </div>
+
+        <div class="section">
+            <h3>Current Tokens</h3>
+            <div id="tokens-display">
+                <p><strong>Access Token:</strong> <span id="access-token" class="token-display">None</span></p>
+                <p><strong>Refresh Token:</strong> <span id="refresh-token" class="token-display">None</span></p>
+                <p><strong>Authorization Code:</strong> <span id="auth-code" class="token-display">None</span></p>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // OAuth configuration
+        const OAUTH_CONFIG = {
+            serverUrl: 'http://localhost:3000',
+            clientId: 'test-client-id',
+            clientSecret: 'test-client-secret',
+            redirectUri: 'http://localhost:3001/callback',
+            scope: 'read write profile'
+        };
+
+        // State management
+        let authCode = null;
+        let accessToken = null;
+        let refreshToken = null;
+
+        // Check for authorization code in URL on page load
+        window.onload = function() {
+            const urlParams = new URLSearchParams(window.location.search);
+            const code = urlParams.get('code');
+            const state = urlParams.get('state');
+            
+            if (code) {
+                authCode = code;
+                document.getElementById('auth-code').textContent = code;
+                document.getElementById('exchange-btn').disabled = false;
+                showStatus('auth-status', 'Authorization code received!', 'success');
+                
+                // Clean up URL
+                window.history.replaceState({}, document.title, window.location.pathname);
+            }
+        };
+
+        function startOAuthFlow() {
+            const state = Math.random().toString(36).substring(7);
+            const authUrl = `${OAUTH_CONFIG.serverUrl}/oauth/authorize?` +
+                `response_type=code&` +
+                `client_id=${OAUTH_CONFIG.clientId}&` +
+                `redirect_uri=${encodeURIComponent(OAUTH_CONFIG.redirectUri)}&` +
+                `scope=${encodeURIComponent(OAUTH_CONFIG.scope)}&` +
+                `state=${state}`;
+            
+            showStatus('auth-status', 'Redirecting to authorization server...', 'info');
+            window.location.href = authUrl;
+        }
+
+        async function exchangeCodeForToken() {
+            if (!authCode) {
+                showStatus('token-status', 'No authorization code available', 'error');
+                return;
+            }
+
+            try {
+                const response = await fetch(`${OAUTH_CONFIG.serverUrl}/oauth/token`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                    },
+                    body: new URLSearchParams({
+                        grant_type: 'authorization_code',
+                        code: authCode,
+                        redirect_uri: OAUTH_CONFIG.redirectUri,
+                        client_id: OAUTH_CONFIG.clientId,
+                        client_secret: OAUTH_CONFIG.clientSecret
+                    })
+                });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    accessToken = data.access_token;
+                    refreshToken = data.refresh_token;
+                    
+                    document.getElementById('access-token').textContent = accessToken;
+                    document.getElementById('refresh-token').textContent = refreshToken;
+                    document.getElementById('userinfo-btn').disabled = false;
+                    document.getElementById('introspect-btn').disabled = false;
+                    document.getElementById('refresh-btn').disabled = false;
+                    document.getElementById('revoke-btn').disabled = false;
+                    
+                    showStatus('token-status', 'Tokens received successfully!', 'success');
+                    showStatus('token-status', `<pre>${JSON.stringify(data, null, 2)}</pre>`, 'info');
+                } else {
+                    showStatus('token-status', `Error: ${data.error_description || data.error}`, 'error');
+                }
+            } catch (error) {
+                showStatus('token-status', `Network error: ${error.message}`, 'error');
+            }
+        }
+
+        async function getUserInfo() {
+            if (!accessToken) {
+                showStatus('userinfo-status', 'No access token available', 'error');
+                return;
+            }
+
+            try {
+                const response = await fetch(`${OAUTH_CONFIG.serverUrl}/oauth/userinfo`, {
+                    headers: {
+                        'Authorization': `Bearer ${accessToken}`
+                    }
+                });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    showStatus('userinfo-status', 'User info retrieved successfully!', 'success');
+                    showStatus('userinfo-status', `<pre>${JSON.stringify(data, null, 2)}</pre>`, 'info');
+                } else {
+                    showStatus('userinfo-status', `Error: ${data.error_description || data.error}`, 'error');
+                }
+            } catch (error) {
+                showStatus('userinfo-status', `Network error: ${error.message}`, 'error');
+            }
+        }
+
+        async function introspectToken() {
+            if (!accessToken) {
+                showStatus('token-ops-status', 'No access token available', 'error');
+                return;
+            }
+
+            try {
+                const response = await fetch(`${OAUTH_CONFIG.serverUrl}/oauth/introspect`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                    },
+                    body: new URLSearchParams({
+                        token: accessToken
+                    })
+                });
+
+                const data = await response.json();
+                showStatus('token-ops-status', 'Token introspection result:', 'info');
+                showStatus('token-ops-status', `<pre>${JSON.stringify(data, null, 2)}</pre>`, 'info');
+            } catch (error) {
+                showStatus('token-ops-status', `Network error: ${error.message}`, 'error');
+            }
+        }
+
+        async function refreshToken() {
+            if (!refreshToken) {
+                showStatus('token-ops-status', 'No refresh token available', 'error');
+                return;
+            }
+
+            try {
+                const response = await fetch(`${OAUTH_CONFIG.serverUrl}/oauth/token`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                    },
+                    body: new URLSearchParams({
+                        grant_type: 'refresh_token',
+                        refresh_token: refreshToken,
+                        client_id: OAUTH_CONFIG.clientId,
+                        client_secret: OAUTH_CONFIG.clientSecret
+                    })
+                });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    accessToken = data.access_token;
+                    document.getElementById('access-token').textContent = accessToken;
+                    showStatus('token-ops-status', 'Token refreshed successfully!', 'success');
+                    showStatus('token-ops-status', `<pre>${JSON.stringify(data, null, 2)}</pre>`, 'info');
+                } else {
+                    showStatus('token-ops-status', `Error: ${data.error_description || data.error}`, 'error');
+                }
+            } catch (error) {
+                showStatus('token-ops-status', `Network error: ${error.message}`, 'error');
+            }
+        }
+
+        async function revokeToken() {
+            if (!accessToken) {
+                showStatus('token-ops-status', 'No access token available', 'error');
+                return;
+            }
+
+            try {
+                const response = await fetch(`${OAUTH_CONFIG.serverUrl}/oauth/revoke`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                    },
+                    body: new URLSearchParams({
+                        token: accessToken,
+                        token_type_hint: 'access_token'
+                    })
+                });
+
+                if (response.ok) {
+                    accessToken = null;
+                    refreshToken = null;
+                    authCode = null;
+                    
+                    document.getElementById('access-token').textContent = 'None';
+                    document.getElementById('refresh-token').textContent = 'None';
+                    document.getElementById('auth-code').textContent = 'None';
+                    
+                    document.getElementById('userinfo-btn').disabled = true;
+                    document.getElementById('introspect-btn').disabled = true;
+                    document.getElementById('refresh-btn').disabled = true;
+                    document.getElementById('revoke-btn').disabled = true;
+                    document.getElementById('exchange-btn').disabled = true;
+                    
+                    showStatus('token-ops-status', 'Token revoked successfully!', 'success');
+                } else {
+                    const data = await response.json();
+                    showStatus('token-ops-status', `Error: ${data.error_description || data.error}`, 'error');
+                }
+            } catch (error) {
+                showStatus('token-ops-status', `Network error: ${error.message}`, 'error');
+            }
+        }
+
+        function showStatus(elementId, message, type = 'info') {
+            const element = document.getElementById(elementId);
+            const div = document.createElement('div');
+            div.className = type;
+            div.innerHTML = message;
+            element.appendChild(div);
+        }
+    </script>
+</body>
+</html>
